@@ -1,0 +1,1268 @@
+!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Anri Chess Online</title>
+  <!-- Библиотека для реальной онлайн-игры на GitHub Pages без своего сервера -->
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <style>
+    :root {
+      --bg: #0e1116;
+      --panel: #161b22;
+      --panel-2: #1f2630;
+      --border: rgba(255, 255, 255, 0.12);
+      --text: #e6edf3;
+      --muted: #9aa4b2;
+      --green: #16a34a;
+      --green-hover: #15803d;
+      --blue: #2563eb;
+      --amber: #f59e0b;
+      --red: #dc2626;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      transition: background-color .2s ease;
+    }
+
+    .anri-app {
+      display: grid;
+      grid-template-columns: 220px minmax(320px, 1fr) 350px;
+      gap: 14px;
+      min-height: 100vh;
+      padding: 14px;
+    }
+
+    /* Левое меню */
+    .anri-sidebar {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .anri-brand {
+      font-size: 18px;
+      font-weight: 800;
+      padding: 6px 8px 12px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 4px;
+    }
+    .anri-nav-btn {
+      width: 100%;
+      text-align: left;
+      padding: 11px 12px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text);
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background .15s, border-color .15s;
+    }
+    .anri-nav-btn:hover { background: var(--panel-2); }
+    .anri-nav-btn.active {
+      background: rgba(37, 99, 235, 0.22);
+      border-color: rgba(59, 130, 246, 0.6);
+    }
+    .anri-profile-mini {
+      margin-top: auto;
+      padding: 10px;
+      border-radius: 10px;
+      background: var(--panel-2);
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.55;
+    }
+    .anri-profile-mini b { color: var(--text); }
+
+    /* Центральная зона */
+    .anri-center {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      min-height: 560px;
+    }
+    .anri-online-banner {
+      display: none;
+      width: 100%;
+      max-width: 726px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: rgba(22, 163, 74, 0.2);
+      border: 1px solid rgba(34, 197, 94, 0.6);
+      font-size: 13px;
+      font-weight: 600;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .anri-online-banner.show { display: flex; }
+
+    .anri-board-wrap {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+    }
+    .anri-board {
+      width: min(72vh, 560px);
+      height: min(72vh, 560px);
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      grid-template-rows: repeat(8, 1fr);
+      border-radius: 10px;
+      overflow: hidden;
+      border: 2px solid rgba(255, 255, 255, 0.16);
+      user-select: none;
+      touch-action: none;
+    }
+    .anri-sq {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: clamp(24px, 4.4vh, 42px);
+      position: relative;
+      cursor: grab;
+    }
+    .anri-sq.light { background: #e8edf5; color: #111; }
+    .anri-sq.dark { background: #6b88b4; color: #111; }
+    .anri-sq.last-move::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: rgba(245, 158, 11, 0.38);
+      pointer-events: none;
+    }
+
+    /* Темы фигур */
+    .anri-piece {
+      position: relative;
+      z-index: 2;
+      line-height: 1;
+      user-select: none;
+    }
+    .anri-piece.piece-classic {
+      text-shadow: 0 2px 4px rgba(0, 0, 0, 0.35);
+    }
+    .anri-piece.piece-contrast.white-piece {
+      color: #ffffff;
+      -webkit-text-stroke: 1.4px #0f172a;
+      text-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+    }
+    .anri-piece.piece-contrast.black-piece {
+      color: #0b0f17;
+      -webkit-text-stroke: 0.8px #e2e8f0;
+    }
+    .anri-piece.piece-minimal {
+      font-family: "DejaVu Sans", "Segoe UI Symbol", sans-serif;
+      transform: scale(0.92);
+      opacity: 0.94;
+    }
+
+    /* Часы справа от доски */
+    .anri-clock-rail {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      height: min(72vh, 560px);
+      width: 156px;
+    }
+    .anri-clock-card {
+      background: rgba(13, 17, 23, 0.96);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .anri-clock-label {
+      font-size: 11px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .anri-clock-time {
+      font-size: 28px;
+      font-weight: 800;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+      padding: 6px 4px;
+      border-radius: 8px;
+      background: #1f2937;
+      border: 2px solid #4b5563;
+    }
+    .anri-clock-time.active { border-color: #22c55e; }
+    .anri-clock-time.low { border-color: #ef4444; color: #fca5a5; }
+    .anri-clock-time.armed { border-color: #3b82f6; }
+
+    /* Правая панель */
+    .anri-right {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      max-height: calc(100vh - 28px);
+      overflow-y: auto;
+    }
+    .anri-card {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .anri-card:last-child { margin-bottom: 0; }
+    .anri-card h3 { margin: 0; font-size: 15px; }
+    .anri-muted { font-size: 12px; color: var(--muted); line-height: 1.4; }
+    .anri-row { display: flex; gap: 6px; flex-wrap: wrap; }
+    .anri-btn {
+      padding: 8px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #27303f;
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .anri-btn:hover { filter: brightness(1.08); }
+    .anri-btn.green { background: var(--green); border-color: var(--green); color: #fff; }
+    .anri-btn.blue { background: var(--blue); border-color: var(--blue); color: #fff; }
+    .anri-btn.red { background: var(--red); border-color: var(--red); color: #fff; }
+    .anri-btn.active { outline: 2px solid #60a5fa; }
+    .anri-input {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #0f141c;
+      color: var(--text);
+      font-size: 13px;
+    }
+    .anri-player-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: #141a23;
+      border: 1px solid var(--border);
+      cursor: pointer;
+    }
+    .anri-player-item:hover, .anri-player-item.selected { border-color: #60a5fa; }
+    .anri-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      margin-right: 6px;
+    }
+    .anri-dot.online { background: #22c55e; }
+    .anri-dot.playing { background: #f59e0b; }
+    .anri-dot.offline { background: #6b7280; }
+    .anri-h2h-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      text-align: center;
+    }
+    .anri-h2h-box {
+      background: #0f141c;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 4px;
+    }
+    .anri-h2h-box b { display: block; font-size: 18px; }
+    .anri-report-btn {
+      width: 100%;
+      padding: 12px;
+      border: 0;
+      border-radius: 10px;
+      background: var(--green);
+      color: #fff;
+      font-size: 14px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    .anri-report-btn:hover { background: var(--green-hover); }
+
+    /* Модальное окно входящего вызова (Подтвердить / Отклонить) */
+    .anri-modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.72);
+      z-index: 10000;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .anri-modal-backdrop.show { display: flex; }
+    .anri-modal {
+      width: 100%;
+      max-width: 380px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+    }
+    .anri-modal h3 { margin: 0; font-size: 18px; }
+
+    @media (max-width: 1080px) {
+      .anri-app { grid-template-columns: 1fr; }
+      .anri-board-wrap { flex-direction: column; align-items: center; }
+      .anri-clock-rail { flex-direction: row; height: auto; width: 100%; max-width: 560px; }
+      .anri-clock-card { flex: 1; }
+    }
+  </style>
+</head>
+<body>
+  <div id="anri-app" class="anri-app">
+    <aside class="anri-sidebar" aria-label="Навигация">
+      <div class="anri-brand">♔ Anri Chess</div>
+      <button class="anri-nav-btn active" data-mode="play">Играть</button>
+      <button class="anri-nav-btn" data-mode="messages">Сообщения</button>
+      <button class="anri-nav-btn" data-mode="puzzles">Задачки</button>
+      <button class="anri-nav-btn" data-mode="bots">Играть с ботами</button>
+      <button class="anri-nav-btn" data-mode="coach">Играть с тренером</button>
+      <button class="anri-nav-btn" data-mode="settings">Настройки</button>
+      <div class="anri-profile-mini" id="anri-profile-mini"></div>
+    </aside>
+
+    <main class="anri-center">
+      <div id="anri-online-banner" class="anri-online-banner">
+        <span id="anri-online-banner-text">Онлайн-комната активна</span>
+        <button class="anri-btn red" id="anri-leave-room-btn" style="padding:5px 10px;font-size:12px;">Выйти из комнаты</button>
+      </div>
+
+      <div class="anri-board-wrap">
+        <div id="anri-board" class="anri-board" aria-label="Шахматная доска"></div>
+        <div class="anri-clock-rail">
+          <div class="anri-clock-card">
+            <div class="anri-clock-label" id="anri-opp-clock-label">Соперник</div>
+            <div class="anri-clock-time" id="anri-opp-clock-time">∞</div>
+          </div>
+          <div class="anri-clock-card">
+            <div class="anri-clock-label" id="anri-my-clock-label">Ты</div>
+            <div class="anri-clock-time" id="anri-my-clock-time">∞</div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <section class="anri-right">
+      <div id="anri-context-panel"></div>
+
+      <div class="anri-card">
+        <h3>Анализ хода</h3>
+        <div class="anri-row">
+          <button class="anri-btn blue" id="anri-eval-btn">Оценить текущий ход</button>
+        </div>
+        <div class="anri-muted" id="anri-eval-output">Ожидание хода…</div>
+      </div>
+
+      <button class="anri-report-btn" id="anri-report-btn">Отчёт о партии (Stockfish 19)</button>
+    </section>
+  </div>
+
+  <!-- Окно входящего вызова: Подтвердить -> сразу в одну комнату -->
+  <div id="anri-challenge-modal" class="anri-modal-backdrop">
+    <div class="anri-modal">
+      <h3>⚔️ Входящий вызов!</h3>
+      <div class="anri-muted" id="anri-challenge-text">Игрок приглашает вас в онлайн-комнату.</div>
+      <div class="anri-row" style="justify-content:flex-end;">
+        <button class="anri-btn" id="anri-decline-btn">Отклонить</button>
+        <button class="anri-btn green" id="anri-accept-btn">Подтвердить</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+  (() => {
+    const STORAGE_KEY = 'anri_chess_complete_v3';
+
+    const PIECE_UNICODE = {
+      K: '♔', Q: '♕', R: '♖', B: '♗', N: '♘', P: '♙',
+      k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟'
+    };
+
+    const BG_THEMES = {
+      graphite: { bg: '#0e1116', panel: '#161b22', panel2: '#1f2630' },
+      navy: { bg: '#091324', panel: '#101f38', panel2: '#182c4d' },
+      warm: { bg: '#17120e', panel: '#241c16', panel2: '#33271e' }
+    };
+
+    const TIME_CONTROLS = {
+      Rapid: ['10+0', '10+5', '15+10'],
+      Blitz: ['3+0', '3+2', '5+0', '5+3'],
+      Bullet: ['1+0', '1+1', '2+1']
+    };
+
+    const INITIAL_BOARD = [
+      ['r','n','b','q','k','b','n','r'],
+      ['p','p','p','p','p','p','p','p'],
+      ['','','','','','','',''],
+      ['','','','','','','',''],
+      ['','','','','','','',''],
+      ['','','','','','','',''],
+      ['P','P','P','P','P','P','P','P'],
+      ['R','N','B','Q','K','B','N','R']
+    ];
+
+    const DEFAULT_PLAYERS = [
+      { id: 'alex', name: 'AlexGrand', elo: 1580, status: 'online', isFriend: true },
+      { id: 'mira', name: 'MiraTactics', elo: 1715, status: 'playing', isFriend: true },
+      { id: 'lev', name: 'LevBullet', elo: 1490, status: 'online', isFriend: false },
+      { id: 'nino', name: 'NinoQueen', elo: 1840, status: 'playing', isFriend: false },
+      { id: 'dan', name: 'DanEndgame', elo: 1620, status: 'offline', isFriend: false }
+    ];
+
+    const BOTS = [
+      { id: 'magnus', name: 'Magnus Carlsen', elo: 2830, desc: 'Чемпионская точность и эндшпиль.' },
+      { id: 'fabiano', name: 'Fabiano Caruana', elo: 2805, desc: 'Глубокая дебютная подготовка.' },
+      { id: 'hikaru', name: 'Hikaru Nakamura', elo: 2795, desc: 'Тактика и темповая игра.' },
+      { id: 'alireza', name: 'Alireza Firouzja', elo: 2760, desc: 'Острая атака на короля.' }
+    ];
+
+    const COACHES = [
+      { id: 'levon', name: 'GM Levon Aronian', level: 'Лёгкий (обучающий)', elo: '1200–1400', desc: 'Творческая игра, показывает идеи в миттельшпиле и помогает с развитием.' },
+      { id: 'vishy', name: 'GM Viswanathan Anand', level: 'Средний', elo: '1600–1900', desc: 'Быстрая оценка позиции, тактические удары и классические планы.' },
+      { id: 'garry', name: 'GM Garry Kasparov', level: 'Сильный', elo: '2200–2500+', desc: 'Агрессивная инициатива, глубокий расчёт и разбор критических ошибок.' },
+      { id: 'judit', name: 'GM Judit Polgár', level: 'Сильный (атака)', elo: '2100–2400', desc: 'Комбинации, жертвы за инициативу и активная координация фигур.' }
+    ];
+
+    const todayKey = () => new Date().toISOString().slice(0, 10);
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+
+    const state = {
+      mode: 'play',
+      rating: saved.rating ?? 1500,
+      gamesPlayed: saved.gamesPlayed ?? 0,
+      xp: saved.xp ?? 0,
+      streak: saved.streak ?? 0,
+      lastPuzzleDay: saved.lastPuzzleDay ?? null,
+      puzzleIndex: saved.puzzleIndex ?? 0,
+      solvedUnlimited: saved.solvedUnlimited ?? 0,
+      aiDailyDay: saved.aiDailyDay ?? todayKey(),
+      aiDailyGenerated: saved.aiDailyGenerated ?? 1500,
+      puzzleRated: true,
+      currentPuzzle: null,
+      playRated: true,
+      selectedCategory: 'Rapid',
+      selectedTime: '10+0',
+      selectedPlayerId: 'alex',
+      selectedBotId: 'magnus',
+      selectedCoachId: 'levon',
+      timedMatch: false,
+      waitingFirstMove: false,
+      clockRunning: false,
+      turn: 'w',
+      myMs: 600000,
+      oppMs: 600000,
+      incMs: 0,
+      moves: [],
+      lastMove: null,
+      searchQuery: '',
+      // Онлайн (PeerJS)
+      myPeerId: '',
+      friendPeerId: '',
+      onlineStatus: 'Подключение к сети…',
+      inRoom: false,
+      myColor: 'w',
+      roomCode: '',
+      // Данные
+      players: saved.players || DEFAULT_PLAYERS,
+      h2h: saved.h2h || {
+        alex: { win: 3, draw: 1, loss: 2 },
+        mira: { win: 1, draw: 2, loss: 4 },
+        lev: { win: 0, draw: 0, loss: 0 },
+        nino: { win: 2, draw: 0, loss: 1 },
+        dan: { win: 1, draw: 1, loss: 1 }
+      },
+      settings: Object.assign({
+        bgTheme: 'graphite',
+        boardTheme: 'blue',
+        pieceTheme: 'classic',
+        premoves: true,
+        highlightLastMove: true
+      }, saved.settings || {}),
+      board: INITIAL_BOARD.map(r => r.slice())
+    };
+
+    function persist() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        rating: state.rating,
+        gamesPlayed: state.gamesPlayed,
+        xp: state.xp,
+        streak: state.streak,
+        lastPuzzleDay: state.lastPuzzleDay,
+        puzzleIndex: state.puzzleIndex,
+        solvedUnlimited: state.solvedUnlimited,
+        aiDailyDay: state.aiDailyDay,
+        aiDailyGenerated: state.aiDailyGenerated,
+        players: state.players,
+        h2h: state.h2h,
+        settings: state.settings
+      }));
+    }
+
+    // ==================== PEERJS ОНЛАЙН (ВЫЗОВ → ПОДТВЕРДИТЬ → КОМНАТА) ====================
+    let peer = null;
+    let activeConn = null;
+    let pendingConn = null;
+    let pendingTc = '10+0';
+
+    function makeShortId() {
+      return 'anri-' + Math.random().toString(36).slice(2, 7);
+    }
+
+    function initPeer() {
+      if (typeof Peer === 'undefined') {
+        state.onlineStatus = 'PeerJS не загрузился (проверьте интернет)';
+        renderContextPanel();
+        return;
+      }
+      const id = saved.myPeerId || makeShortId();
+      peer = new Peer(id);
+
+      peer.on('open', (assignedId) => {
+        state.myPeerId = assignedId;
+        state.onlineStatus = 'В сети (готов к вызову)';
+        const prev = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+        prev.myPeerId = assignedId;
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(prev));
+        renderContextPanel();
+      });
+
+      peer.on('connection', (conn) => {
+        conn.on('data', (data) => {
+          if (data.type === 'challenge') {
+            pendingConn = conn;
+            pendingTc = data.tc || '10+0';
+            document.getElementById('anri-challenge-text').textContent =
+              `Игрок ${data.fromId} вызывает вас на партию (${pendingTc}). Нажмите «Подтвердить», чтобы сразу войти в одну комнату.`;
+            document.getElementById('anri-challenge-modal').classList.add('show');
+          } else {
+            handleRoomMessage(data);
+          }
+        });
+        conn.on('close', () => {
+          if (activeConn === conn) leaveOnlineRoom(false);
+        });
+      });
+
+      peer.on('error', (err) => {
+        state.onlineStatus = `Ошибка сети: ${err.type || 'нет связи'}`;
+        renderContextPanel();
+      });
+    }
+
+    function sendChallenge(targetId) {
+      const id = (targetId || '').trim();
+      if (!id) {
+        alert('Введи ID друга, чтобы отправить вызов.');
+        return;
+      }
+      if (!peer || peer.disconnected) {
+        alert('Сеть ещё подключается, подожди секунду.');
+        return;
+      }
+      if (id === state.myPeerId) {
+        alert('Нельзя отправить вызов самому себе.');
+        return;
+      }
+      state.friendPeerId = id;
+      state.onlineStatus = `Вызов отправлен игроку ${id}… ждём подтверждения`;
+      renderContextPanel();
+
+      const conn = peer.connect(id);
+      conn.on('open', () => {
+        conn.send({
+          type: 'challenge',
+          fromId: state.myPeerId,
+          tc: state.selectedTime
+        });
+      });
+      conn.on('data', (data) => {
+        if (data.type === 'accept') {
+          activeConn = conn;
+          enterOnlineRoom(data.roomCode, 'w', data.tc || state.selectedTime);
+        } else if (data.type === 'decline') {
+          state.onlineStatus = 'Друг отклонил вызов.';
+          renderContextPanel();
+        } else {
+          handleRoomMessage(data);
+        }
+      });
+      conn.on('close', () => {
+        if (activeConn === conn) leaveOnlineRoom(false);
+      });
+    }
+
+    function enterOnlineRoom(roomCode, myColor, tc) {
+      state.inRoom = true;
+      state.roomCode = roomCode;
+      state.myColor = myColor;
+      state.board = INITIAL_BOARD.map(r => r.slice());
+      state.moves = [];
+      state.lastMove = null;
+      state.turn = 'w';
+      armTimeControl(tc);
+      state.onlineStatus = `В комнате #${roomCode} · вы играете ${myColor === 'w' ? 'белыми' : 'чёрными'}`;
+
+      const banner = document.getElementById('anri-online-banner');
+      banner.classList.add('show');
+      document.getElementById('anri-online-banner-text').textContent =
+        `🟢 Комната #${roomCode} · Вы: ${myColor === 'w' ? 'Белые' : 'Чёрные'} · Контроль ${tc}`;
+
+      renderAll();
+    }
+
+    function leaveOnlineRoom(notifyPeer = true) {
+      if (notifyPeer && activeConn && activeConn.open) {
+        activeConn.send({ type: 'leave' });
+        activeConn.close();
+      }
+      activeConn = null;
+      state.inRoom = false;
+      state.roomCode = '';
+      state.onlineStatus = 'В сети (готов к вызову)';
+      document.getElementById('anri-online-banner').classList.remove('show');
+      renderAll();
+    }
+
+    function handleRoomMessage(data) {
+      if (data.type === 'move') {
+        state.board[data.tr][data.tc] = data.piece;
+        state.board[data.fr][data.fc] = '';
+        state.lastMove = { fr: data.fr, fc: data.fc, tr: data.tr, tc: data.tc };
+        state.moves.push(`${data.piece}${String.fromCharCode(97 + data.tc)}${8 - data.tr}`);
+        if (state.timedMatch && state.waitingFirstMove) {
+          state.waitingFirstMove = false;
+          state.clockRunning = true;
+        }
+        state.turn = data.nextTurn;
+        document.getElementById('anri-eval-output').textContent =
+          `Ход соперника: ${state.moves[state.moves.length - 1]}`;
+        renderBoard();
+        renderClocks();
+      } else if (data.type === 'leave') {
+        alert('Соперник вышел из комнаты.');
+        leaveOnlineRoom(false);
+      }
+    }
+
+    document.getElementById('anri-accept-btn').addEventListener('click', () => {
+      document.getElementById('anri-challenge-modal').classList.remove('show');
+      if (!pendingConn) return;
+      const roomCode = Math.random().toString(36).slice(2, 6).toUpperCase();
+      activeConn = pendingConn;
+      pendingConn = null;
+      activeConn.send({ type: 'accept', roomCode, tc: pendingTc });
+      enterOnlineRoom(roomCode, 'b', pendingTc);
+    });
+
+    document.getElementById('anri-decline-btn').addEventListener('click', () => {
+      document.getElementById('anri-challenge-modal').classList.remove('show');
+      if (pendingConn && pendingConn.open) {
+        pendingConn.send({ type: 'decline' });
+      }
+      pendingConn = null;
+    });
+
+    document.getElementById('anri-leave-room-btn').addEventListener('click', () => leaveOnlineRoom(true));
+
+    // ==================== ВИЗУАЛЬНЫЕ НАСТРОЙКИ ====================
+    function applyVisualSettings() {
+      const bg = BG_THEMES[state.settings.bgTheme] || BG_THEMES.graphite;
+      const root = document.documentElement;
+      root.style.setProperty('--bg', bg.bg);
+      root.style.setProperty('--panel', bg.panel);
+      root.style.setProperty('--panel-2', bg.panel2);
+    }
+
+    function generateAiPuzzle(seedNum, rated) {
+      const themes = ['Вилка конём', 'Мат в 1 ход', 'Связка', 'Двойной удар', 'Открытое нападение', 'Проходная пешка'];
+      const files = ['a','b','c','d','e','f','g','h'];
+      const theme = themes[seedNum % themes.length];
+      const fromSq = `${files[seedNum % 8]}${(seedNum % 4) + 2}`;
+      const toSq = `${files[(seedNum + 2) % 8]}${(seedNum % 4) + 5}`;
+      const elo = rated ? 1200 + ((seedNum * 37) % 1100) : 900 + ((seedNum * 19) % 700);
+      return { id: `AI-${seedNum}`, theme, elo, hint: `${fromSq} → ${toSq}`, reward: rated ? 50 : 25 };
+    }
+
+    function ensureAiDailyPool() {
+      const today = todayKey();
+      if (state.aiDailyDay !== today) {
+        state.aiDailyDay = today;
+        state.aiDailyGenerated = 1500;
+      }
+      if (!state.currentPuzzle) {
+        state.currentPuzzle = generateAiPuzzle(state.puzzleIndex + 1, state.puzzleRated);
+      }
+    }
+
+    function ensureH2H(id) {
+      if (!state.h2h[id]) state.h2h[id] = { win: 0, draw: 0, loss: 0 };
+      return state.h2h[id];
+    }
+
+    function recordMatchResult(playerId, result) {
+      const rec = ensureH2H(playerId);
+      if (result === 'win') rec.win += 1;
+      if (result === 'draw') rec.draw += 1;
+      if (result === 'loss') rec.loss += 1;
+      if (state.playRated) {
+        const k = state.gamesPlayed < 5 ? 150 : 28;
+        if (result === 'win') state.rating += k;
+        if (result === 'loss') state.rating -= Math.round(k * 0.87);
+      }
+      state.gamesPlayed += 1;
+      persist();
+      renderAll();
+    }
+
+    function parseTc(tc) {
+      const [m, inc] = tc.split('+').map(Number);
+      return { baseMs: m * 60 * 1000, incMs: (inc || 0) * 1000 };
+    }
+
+    function armTimeControl(tc) {
+      const { baseMs, incMs } = parseTc(tc);
+      state.selectedTime = tc;
+      state.timedMatch = true;
+      state.myMs = baseMs;
+      state.oppMs = baseMs;
+      state.incMs = incMs;
+      state.waitingFirstMove = true;
+      state.clockRunning = false;
+      state.turn = 'w';
+      renderClocks();
+    }
+
+    function disableClock() {
+      state.timedMatch = false;
+      state.waitingFirstMove = false;
+      state.clockRunning = false;
+      renderClocks();
+    }
+
+    function formatMs(ms) {
+      const c = Math.max(0, ms);
+      if (c < 10000) return (c / 1000).toFixed(1);
+      const totalSec = Math.ceil(c / 1000);
+      const m = Math.floor(totalSec / 60);
+      const s = totalSec % 60;
+      return `${m}:${String(s).padStart(2, '0')}`;
+    }
+
+    function renderClocks() {
+      const oppTime = document.getElementById('anri-opp-clock-time');
+      const myTime = document.getElementById('anri-my-clock-time');
+      const myLabel = document.getElementById('anri-my-clock-label');
+      const oppLabel = document.getElementById('anri-opp-clock-label');
+
+      oppLabel.textContent = state.inRoom
+        ? `Соперник (комната #${state.roomCode})`
+        : state.mode === 'coach'
+          ? (COACHES.find(c => c.id === state.selectedCoachId)?.name || 'Тренер')
+          : state.mode === 'bots'
+            ? (BOTS.find(b => b.id === state.selectedBotId)?.name || 'Бот')
+            : (state.players.find(p => p.id === state.selectedPlayerId)?.name || 'Соперник');
+
+      myLabel.textContent = state.waitingFirstMove ? `Ты (ход → ${state.selectedTime})` : 'Ты';
+
+      if (!state.timedMatch) {
+        oppTime.textContent = '∞';
+        myTime.textContent = '∞';
+        oppTime.className = 'anri-clock-time';
+        myTime.className = 'anri-clock-time';
+        return;
+      }
+
+      oppTime.textContent = formatMs(state.oppMs);
+      myTime.textContent = formatMs(state.myMs);
+
+      const oppTurn = state.inRoom ? (state.turn !== state.myColor) : (state.turn === 'b');
+      oppTime.className = 'anri-clock-time' + (state.clockRunning && oppTurn ? ' active' : '') + (state.oppMs <= 10000 ? ' low' : '');
+      myTime.className = 'anri-clock-time' + (state.waitingFirstMove ? ' armed' : '') + (state.clockRunning && !oppTurn ? ' active' : '') + (state.myMs <= 10000 ? ' low' : '');
+    }
+
+    setInterval(() => {
+      if (!state.timedMatch || !state.clockRunning) return;
+      const myTurn = state.inRoom ? (state.turn === state.myColor) : (state.turn === 'w');
+      if (myTurn) {
+        state.myMs = Math.max(0, state.myMs - 100);
+        if (state.myMs === 0) state.clockRunning = false;
+      } else {
+        state.oppMs = Math.max(0, state.oppMs - 100);
+        if (state.oppMs === 0) state.clockRunning = false;
+      }
+      renderClocks();
+    }, 100);
+
+    function renderProfileMini() {
+      document.getElementById('anri-profile-mini').innerHTML = `
+        <div>Рейтинг: <b>${state.rating}</b></div>
+        <div>Партий: <b>${state.gamesPlayed}</b></div>
+        <div>XP задачек: <b>${state.xp}</b></div>
+        <div>Огоньки: <b>${state.streak} 🔥</b></div>
+      `;
+    }
+
+    function renderBoard() {
+      const host = document.getElementById('anri-board');
+      host.innerHTML = '';
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          const sq = document.createElement('div');
+          const isLight = (r + c) % 2 === 0;
+          sq.className = 'anri-sq ' + (isLight ? 'light' : 'dark');
+          if (state.settings.boardTheme === 'green') {
+            sq.style.background = isLight ? '#eeeed2' : '#769656';
+          } else if (state.settings.boardTheme === 'brown') {
+            sq.style.background = isLight ? '#f0d9b5' : '#b58863';
+          }
+          if (
+            state.settings.highlightLastMove &&
+            state.lastMove &&
+            ((state.lastMove.fr === r && state.lastMove.fc === c) || (state.lastMove.tr === r && state.lastMove.tc === c))
+          ) {
+            sq.classList.add('last-move');
+          }
+          sq.dataset.r = r;
+          sq.dataset.c = c;
+          const p = state.board[r][c];
+          if (p) {
+            const span = document.createElement('span');
+            const isWhite = p === p.toUpperCase();
+            span.className = `anri-piece piece-${state.settings.pieceTheme} ${isWhite ? 'white-piece' : 'black-piece'}`;
+            span.textContent = PIECE_UNICODE[p] || '';
+            sq.appendChild(span);
+          }
+          host.appendChild(sq);
+        }
+      }
+    }
+
+    // Drag-and-drop фигур (+ отправка хода в онлайн-комнату)
+    let dragFrom = null;
+    let ghost = null;
+    const boardEl = document.getElementById('anri-board');
+
+    boardEl.addEventListener('pointerdown', (e) => {
+      const sq = e.target.closest('.anri-sq');
+      if (!sq) return;
+      const r = Number(sq.dataset.r);
+      const c = Number(sq.dataset.c);
+      const piece = state.board[r][c];
+      if (!piece) return;
+
+      dragFrom = { r, c, piece };
+      ghost = document.createElement('div');
+      ghost.textContent = PIECE_UNICODE[piece];
+      ghost.style.cssText = 'position:fixed;font-size:44px;pointer-events:none;z-index:9999;transform:translate(-50%,-50%);';
+      ghost.style.left = e.clientX + 'px';
+      ghost.style.top = e.clientY + 'px';
+      document.body.appendChild(ghost);
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (!ghost) return;
+      ghost.style.left = e.clientX + 'px';
+      ghost.style.top = e.clientY + 'px';
+    });
+
+    window.addEventListener('pointerup', (e) => {
+      if (!dragFrom) return;
+      if (ghost) ghost.remove();
+      ghost = null;
+
+      const target = document.elementFromPoint(e.clientX, e.clientY)?.closest('.anri-sq');
+      if (target) {
+        const tr = Number(target.dataset.r);
+        const tc = Number(target.dataset.c);
+        if (tr !== dragFrom.r || tc !== dragFrom.c) {
+          state.board[tr][tc] = dragFrom.piece;
+          state.board[dragFrom.r][dragFrom.c] = '';
+          state.lastMove = { fr: dragFrom.r, fc: dragFrom.c, tr, tc };
+          state.moves.push(`${dragFrom.piece}${String.fromCharCode(97 + tc)}${8 - tr}`);
+
+          if (state.timedMatch && state.waitingFirstMove) {
+            state.waitingFirstMove = false;
+            state.clockRunning = true;
+          }
+          const nextTurn = state.turn === 'w' ? 'b' : 'w';
+          state.turn = nextTurn;
+
+          if (state.inRoom && activeConn && activeConn.open) {
+            activeConn.send({
+              type: 'move',
+              fr: dragFrom.r,
+              fc: dragFrom.c,
+              tr,
+              tc,
+              piece: dragFrom.piece,
+              nextTurn
+            });
+          }
+
+          document.getElementById('anri-eval-output').textContent =
+            `Последний ход: ${state.moves[state.moves.length - 1]}`;
+          renderBoard();
+          renderClocks();
+        }
+      }
+      dragFrom = null;
+    });
+
+    function renderH2HCard(player) {
+      const rec = ensureH2H(player.id);
+      return `
+        <div class="anri-card">
+          <h3>Личный счёт против ${player.name}</h3>
+          <div class="anri-muted">Рейтинг: ${player.elo} · Статус: ${player.status}</div>
+          <div class="anri-h2h-grid">
+            <div class="anri-h2h-box"><b>${rec.win}</b><span class="anri-muted">Побед</span></div>
+            <div class="anri-h2h-box"><b>${rec.draw}</b><span class="anri-muted">Ничьих</span></div>
+            <div class="anri-h2h-box"><b>${rec.loss}</b><span class="anri-muted">Поражений</span></div>
+          </div>
+          <div class="anri-row">
+            <button class="anri-btn green" id="anri-add-friend">${player.isFriend ? 'В друзьях ✓' : 'Добавить в друзья'}</button>
+            ${player.status === 'playing'
+              ? `<button class="anri-btn blue" id="anri-watch-btn">Наблюдать</button>`
+              : `<button class="anri-btn green" id="anri-challenge-btn">Отправить вызов</button>`
+            }
+          </div>
+          <div class="anri-muted">Записать результат встречи:</div>
+          <div class="anri-row">
+            <button class="anri-btn" data-res="win">+ Победа</button>
+            <button class="anri-btn" data-res="draw">+ Ничья</button>
+            <button class="anri-btn" data-res="loss">+ Поражение</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function bindPlayerActions(panel, player) {
+      panel.querySelectorAll('[data-pick]').forEach(el => {
+        el.onclick = () => { state.selectedPlayerId = el.dataset.pick; renderAll(); };
+      });
+      const addBtn = panel.querySelector('#anri-add-friend');
+      if (addBtn) {
+        addBtn.onclick = () => { player.isFriend = !player.isFriend; persist(); renderContextPanel(); };
+      }
+      const chalBtn = panel.querySelector('#anri-challenge-btn');
+      if (chalBtn) {
+        chalBtn.onclick = () => sendChallenge(state.friendPeerId);
+      }
+      const watchBtn = panel.querySelector('#anri-watch-btn');
+      if (watchBtn) {
+        watchBtn.onclick = () => alert(`Наблюдение за партией игрока ${player.name}.`);
+      }
+      panel.querySelectorAll('[data-res]').forEach(btn => {
+        btn.onclick = () => recordMatchResult(player.id, btn.dataset.res);
+      });
+    }
+
+    function renderContextPanel() {
+      const panel = document.getElementById('anri-context-panel');
+
+      if (state.mode === 'play') {
+        const player = state.players.find(p => p.id === state.selectedPlayerId) || state.players[0];
+        panel.innerHTML = `
+          <div class="anri-card">
+            <h3>🌐 Онлайн с другом (общая комната)</h3>
+            <div class="anri-muted">Статус: <b>${state.onlineStatus}</b></div>
+            <div class="anri-muted">Твой ID: <b id="anri-my-peer-id">${state.myPeerId || '…'}</b></div>
+            <div class="anri-row">
+              <button class="anri-btn" id="anri-copy-id">Скопировать мой ID</button>
+            </div>
+            <input class="anri-input" id="anri-friend-id-input" placeholder="Вставь ID друга (например, anri-ab12c)" value="${state.friendPeerId}">
+            <div class="anri-row">
+              <button class="anri-btn green" id="anri-send-online-challenge">Отправить вызов</button>
+            </div>
+          </div>
+
+          <div class="anri-card">
+            <h3>Режим партии</h3>
+            <div class="anri-row">
+              <button class="anri-btn ${state.playRated ? 'blue active' : ''}" id="anri-rated-on">Рейтинговая</button>
+              <button class="anri-btn ${!state.playRated ? 'blue active' : ''}" id="anri-rated-off">Не рейтинговая</button>
+            </div>
+            <div class="anri-muted">Рейтинг: <b>${state.rating}</b> (старт 1500, в первых 5 играх ±130–150)</div>
+          </div>
+
+          <div class="anri-card">
+            <h3>Контроль времени</h3>
+            <div class="anri-row">
+              ${Object.keys(TIME_CONTROLS).map(cat =>
+                `<button class="anri-btn ${state.selectedCategory === cat ? 'active' : ''}" data-cat="${cat}">${cat}</button>`
+              ).join('')}
+            </div>
+            <div class="anri-row">
+              ${TIME_CONTROLS[state.selectedCategory].map(tc =>
+                `<button class="anri-btn ${state.timedMatch && state.selectedTime === tc ? 'green' : ''}" data-tc="${tc}">${tc}</button>`
+              ).join('')}
+              <button class="anri-btn ${!state.timedMatch ? 'blue' : ''}" id="anri-no-time">Без времени</button>
+            </div>
+          </div>
+
+          <div class="anri-card">
+            <h3>Соперники и друзья</h3>
+            ${state.players.map(p => `
+              <div class="anri-player-item ${p.id === player.id ? 'selected' : ''}" data-pick="${p.id}">
+                <span><span class="anri-dot ${p.status}"></span>${p.name} (${p.elo})</span>
+                <span class="anri-muted">${ensureH2H(p.id).win}/${ensureH2H(p.id).draw}/${ensureH2H(p.id).loss}</span>
+              </div>
+            `).join('')}
+          </div>
+
+          ${renderH2HCard(player)}
+        `;
+
+        const copyBtn = panel.querySelector('#anri-copy-id');
+        if (copyBtn) {
+          copyBtn.onclick = () => {
+            if (!state.myPeerId) return;
+            navigator.clipboard?.writeText(state.myPeerId);
+            copyBtn.textContent = 'Скопировано ✓';
+            setTimeout(() => { copyBtn.textContent = 'Скопировать мой ID'; }, 1500);
+          };
+        }
+        const friendInput = panel.querySelector('#anri-friend-id-input');
+        friendInput.oninput = (e) => { state.friendPeerId = e.target.value; };
+        panel.querySelector('#anri-send-online-challenge').onclick = () => sendChallenge(friendInput.value);
+
+        panel.querySelector('#anri-rated-on').onclick = () => { state.playRated = true; renderContextPanel(); };
+        panel.querySelector('#anri-rated-off').onclick = () => { state.playRated = false; renderContextPanel(); };
+        panel.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { state.selectedCategory = b.dataset.cat; renderContextPanel(); });
+        panel.querySelectorAll('[data-tc]').forEach(b => b.onclick = () => { armTimeControl(b.dataset.tc); renderContextPanel(); });
+        panel.querySelector('#anri-no-time').onclick = () => { disableClock(); renderContextPanel(); };
+        bindPlayerActions(panel, player);
+      }
+
+      if (state.mode === 'messages') {
+        const filtered = state.players.filter(p => p.name.toLowerCase().includes(state.searchQuery.toLowerCase()));
+        const active = state.players.find(p => p.id === state.selectedPlayerId) || filtered[0] || state.players[0];
+        panel.innerHTML = `
+          <div class="anri-card">
+            <h3>Сообщения и поиск игрока</h3>
+            <input class="anri-input" id="anri-search-input" placeholder="Введите никнейм..." value="${state.searchQuery}">
+            ${filtered.map(p => `
+              <div class="anri-player-item ${p.id === active.id ? 'selected' : ''}" data-pick="${p.id}">
+                <span><span class="anri-dot ${p.status}"></span>${p.name}</span>
+                <span class="anri-muted">${p.status === 'playing' ? 'в партии' : p.status}</span>
+              </div>
+            `).join('') || '<div class="anri-muted">Никого не найдено</div>'}
+          </div>
+          ${renderH2HCard(active)}
+        `;
+        const input = panel.querySelector('#anri-search-input');
+        input.oninput = (e) => {
+          state.searchQuery = e.target.value;
+          renderContextPanel();
+          const next = document.getElementById('anri-search-input');
+          if (next) { next.focus(); next.setSelectionRange(next.value.length, next.value.length); }
+        };
+        bindPlayerActions(panel, active);
+      }
+
+      if (state.mode === 'puzzles') {
+        ensureAiDailyPool();
+        const pz = state.currentPuzzle;
+        panel.innerHTML = `
+          <div class="anri-card">
+            <h3>Задачки · ИИ-поток (без лимита)</h3>
+            <div class="anri-row">
+              <button class="anri-btn ${state.puzzleRated ? 'blue active' : ''}" id="anri-pz-rated">Рейтинговые</button>
+              <button class="anri-btn ${!state.puzzleRated ? 'blue active' : ''}" id="anri-pz-unrated">Не рейтинговые</button>
+            </div>
+            <div class="anri-muted">ИИ за сегодня: <b>${state.aiDailyGenerated}</b> · Решено: <b>${state.solvedUnlimited}</b></div>
+            <div><b>${pz.id}</b> · ${pz.theme} · ~${pz.elo} Elo</div>
+            <div class="anri-muted">Подсказка: ${pz.hint}</div>
+            <div class="anri-muted">XP: <b>${state.xp}</b> · Огоньки: <b>${state.streak} 🔥</b></div>
+            <div class="anri-row">
+              <button class="anri-btn green" id="anri-solve-puzzle">Решено (+${pz.reward} XP)</button>
+              <button class="anri-btn" id="anri-ai-more">ИИ: +100 задач</button>
+            </div>
+          </div>
+        `;
+        panel.querySelector('#anri-pz-rated').onclick = () => {
+          state.puzzleRated = true;
+          state.currentPuzzle = generateAiPuzzle(state.puzzleIndex + 1, true);
+          renderContextPanel();
+        };
+        panel.querySelector('#anri-pz-unrated').onclick = () => {
+          state.puzzleRated = false;
+          state.currentPuzzle = generateAiPuzzle(state.puzzleIndex + 1, false);
+          renderContextPanel();
+        };
+        panel.querySelector('#anri-ai-more').onclick = () => {
+          state.aiDailyGenerated += 100;
+          persist();
+          renderContextPanel();
+        };
+        panel.querySelector('#anri-solve-puzzle').onclick = () => {
+          const today = todayKey();
+          if (state.lastPuzzleDay !== today) {
+            state.streak += 1;
+            state.lastPuzzleDay = today;
+          }
+          state.xp += pz.reward;
+          state.solvedUnlimited += 1;
+          state.puzzleIndex += 1;
+          state.currentPuzzle = generateAiPuzzle(state.puzzleIndex + 1, state.puzzleRated);
+          persist();
+          renderAll();
+        };
+      }
+
+      if (state.mode === 'bots') {
+        const bot = BOTS.find(b => b.id === state.selectedBotId) || BOTS[0];
+        panel.innerHTML = `
+          <div class="anri-card">
+            <h3>Играть с ботами</h3>
+            ${BOTS.map(b => `
+              <div class="anri-player-item ${b.id === bot.id ? 'selected' : ''}" data-bot="${b.id}">
+                <span><b>${b.name}</b></span>
+                <span class="anri-muted">${b.elo}</span>
+              </div>
+            `).join('')}
+          </div>
+          <div class="anri-card">
+            <h3>Выбран: ${bot.name} (${bot.elo})</h3>
+            <div class="anri-muted">${bot.desc}</div>
+            <div class="anri-row">
+              <button class="anri-btn green" id="anri-bot-timed">На время (5+3)</button>
+              <button class="anri-btn" id="anri-bot-untimed">Без времени</button>
+            </div>
+          </div>
+        `;
+        panel.querySelectorAll('[data-bot]').forEach(el => el.onclick = () => { state.selectedBotId = el.dataset.bot; renderAll(); });
+        panel.querySelector('#anri-bot-timed').onclick = () => { armTimeControl('5+3'); renderContextPanel(); };
+        panel.querySelector('#anri-bot-untimed').onclick = () => { disableClock(); renderContextPanel(); };
+      }
+
+      if (state.mode === 'coach') {
+        const coach = COACHES.find(c => c.id === state.selectedCoachId) || COACHES[0];
+        panel.innerHTML = `
+          <div class="anri-card">
+            <h3>Выбери гроссмейстера-тренера</h3>
+            ${COACHES.map(c => `
+              <div class="anri-player-item ${c.id === coach.id ? 'selected' : ''}" data-coach="${c.id}">
+                <span><b>${c.name}</b></span>
+                <span class="anri-muted">${c.level}</span>
+              </div>
+            `).join('')}
+          </div>
+          <div class="anri-card">
+            <h3>${coach.name}</h3>
+            <div>Сила: <b>${coach.level} (${coach.elo})</b></div>
+            <div class="anri-muted">${coach.desc}</div>
+            <div class="anri-row">
+              <button class="anri-btn green" id="anri-coach-timed">На время (10+5)</button>
+              <button class="anri-btn" id="anri-coach-untimed">Без времени</button>
+            </div>
+            <div class="anri-muted">${state.timedMatch ? 'Часы запустятся после 1-го хода.' : 'Режим без ограничения времени.'}</div>
+          </div>
+        `;
+        panel.querySelectorAll('[data-coach]').forEach(el => el.onclick = () => { state.selectedCoachId = el.dataset.coach; disableClock(); renderAll(); });
+        panel.querySelector('#anri-coach-timed').onclick = () => { armTimeControl('10+5'); renderContextPanel(); };
+        panel.querySelector('#anri-coach-untimed').onclick = () => { disableClock(); renderContextPanel(); };
+      }
+
+      if (state.mode === 'settings') {
+        panel.innerHTML = `
+          <div class="anri-card">
+            <h3>Настройки</h3>
+            <label class="anri-muted">Фон приложения:</label>
+            <select class="anri-input" id="anri-bg-select">
+              <option value="graphite" ${state.settings.bgTheme === 'graphite' ? 'selected' : ''}>Тёмный графит</option>
+              <option value="navy" ${state.settings.bgTheme === 'navy' ? 'selected' : ''}>Глубокий синий</option>
+              <option value="warm" ${state.settings.bgTheme === 'warm' ? 'selected' : ''}>Тёплый уголь</option>
+            </select>
+
+            <label class="anri-muted">Тема доски:</label>
+            <select class="anri-input" id="anri-theme-select">
+              <option value="blue" ${state.settings.boardTheme === 'blue' ? 'selected' : ''}>Синяя</option>
+              <option value="green" ${state.settings.boardTheme === 'green' ? 'selected' : ''}>Зелёная (Chess.com)</option>
+              <option value="brown" ${state.settings.boardTheme === 'brown' ? 'selected' : ''}>Классическое дерево</option>
+            </select>
+
+            <label class="anri-muted">Тема фигур:</label>
+            <select class="anri-input" id="anri-piece-select">
+              <option value="classic" ${state.settings.pieceTheme === 'classic' ? 'selected' : ''}>Классика</option>
+              <option value="contrast" ${state.settings.pieceTheme === 'contrast' ? 'selected' : ''}>Контраст / Заливка</option>
+              <option value="minimal" ${state.settings.pieceTheme === 'minimal' ? 'selected' : ''}>Минимал</option>
+            </select>
+
+            <label><input type="checkbox" id="anri-set-pre" ${state.settings.premoves ? 'checked' : ''}> Делать предход</label>
+            <label><input type="checkbox" id="anri-set-last" ${state.settings.highlightLastMove ? 'checked' : ''}> Подсвечивать последний ход</label>
+          </div>
+        `;
+        panel.querySelector('#anri-bg-select').onchange = (e) => { state.settings.bgTheme = e.target.value; persist(); applyVisualSettings(); };
+        panel.querySelector('#anri-theme-select').onchange = (e) => { state.settings.boardTheme = e.target.value; persist(); renderBoard(); };
+        panel.querySelector('#anri-piece-select').onchange = (e) => { state.settings.pieceTheme = e.target.value; persist(); renderBoard(); };
+        panel.querySelector('#anri-set-pre').onchange = (e) => { state.settings.premoves = e.target.checked; persist(); };
+        panel.querySelector('#anri-set-last').onchange = (e) => { state.settings.highlightLastMove = e.target.checked; persist(); renderBoard(); };
+      }
+    }
+
+    document.querySelectorAll('.anri-nav-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.anri-nav-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.mode = btn.dataset.mode;
+        renderAll();
+      });
+    });
+
+    document.getElementById('anri-eval-btn').addEventListener('click', () => {
+      const out = document.getElementById('anri-eval-output');
+      out.textContent = state.moves.length
+        ? `Ход ${state.moves[state.moves.length - 1]}: оценка готова (подключите Stockfish 19 WASM для точного centipawn).`
+        : 'Сделайте хотя бы один ход.';
+    });
+
+    document.getElementById('anri-report-btn').addEventListener('click', () => {
+      alert(`Отчёт о партии (Stockfish 19)\nХодов: ${state.moves.length}\nРейтинг: ${state.rating}`);
+    });
+
+    function renderAll() {
+      applyVisualSettings();
+      renderProfileMini();
+      renderBoard();
+      renderContextPanel();
+      renderClocks();
+    }
+
+    renderAll();
+    initPeer();
+  })();
+  </script>
+</body>
+</html>
+

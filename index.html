@@ -288,7 +288,10 @@
         <button class="btn-secondary" onclick="showPuzzleHint()">💡 Подсказка</button>
         <button class="btn-primary" style="padding:8px;font-size:13px;" onclick="loadNextPuzzle()">➡ Следующая</button>
       </div>
-      <div style="font-size:12px;color:#9e9c99;">Решено задачек: <b id="puzzle-solved-count" style="color:#81b64c;">0</b></div>
+      <div style="display:flex;justify-content:space-between;font-size:12px;color:#9e9c99;">
+        <span>Решено: <b id="puzzle-solved-count" style="color:#81b64c;">0</b></span>
+        <span>Уникальных в цикле: <b id="puzzle-pool-count" style="color:#fff;">0</b></span>
+      </div>
     </div>
 
     <div class="side-panel hidden" id="panel-analysis">
@@ -385,7 +388,7 @@
 </div>
 
 <script>
-const STORAGE_KEY = 'alenchess_save_v11';
+const STORAGE_KEY = 'alenchess_save_v12';
 const DIRECTORY = ['ChessLeo', 'Anna_GM', 'TacticFox', 'BlitzKing', 'AlenPro'];
 const BOTS = [
   { id:'leo', name:'Лео', icon:'🦁', elo:600, diff:'easy' },
@@ -401,11 +404,6 @@ const COACHES = [
   { id:'markus', name:'Тактик Маркус', icon:'⚡' },
   { id:'leo', name:'Позиционщик Лео', icon:'🏛️' }
 ];
-const PUZZLES = [
-  { title:'Мат в 1 ход', prompt:'Ход белых. Поставьте мат королю чёрных.', fen:'6k1/5ppp/8/8/8/8/8/4R1K1 w - - 0 1' },
-  { title:'Удар ферзём', prompt:'Ход белых. Найдите лучший ход Chessy.', fen:'6k1/5ppp/8/3q4/8/8/4Q3/6K1 w - - 0 1' },
-  { title:'Тактика коня', prompt:'Ход белых. Атакуйте слабые поля чёрных.', fen:'r3k2r/ppp2ppp/8/8/3N4/8/PPP2PPP/R3K2R w KQkq - 0 1' }
-];
 const UNICODE = { wK:'♔',wQ:'♕',wR:'♖',wB:'♗',wN:'♘',wP:'♙',bK:'♚',bQ:'♛',bR:'♜',bB:'♝',bN:'♞',bP:'♟' };
 const PIECE_VAL = { P:100,N:320,B:330,R:500,Q:900,K:20000 };
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -414,9 +412,10 @@ let profile = { username:'', passwordHash:'', xp:0, games:0, puzzlesSolved:0, da
 let invites = [];
 let messages = [{ from:'Система', text:'Найдите друга на экране «Играть», выберите товарищеский вызов и подтвердите его в «Сообщениях».', me:false }];
 let unreadInvites = 0, selectedBotId = 'leo', foundName = '', showBestArrow = true, isFriendly = true;
-let roomId = null, onlineOpponent = null, puzzleIdx = 0, currentPuzzleBest = null;
+let roomId = null, onlineOpponent = null, puzzleNumber = 0, currentPuzzleBest = null;
+const seenPuzzleFens = new Set();
 
-const ch = ('BroadcastChannel' in window) ? new BroadcastChannel('alenchess_v11_rooms') : null;
+const ch = ('BroadcastChannel' in window) ? new BroadcastChannel('alenchess_v12_rooms') : null;
 if (ch) ch.onmessage = (ev) => {
   const d = ev.data || {};
   const me = (profile.username || '').toLowerCase();
@@ -456,18 +455,14 @@ function updateProfileUI(){
   document.getElementById('bot-sub').textContent='Уровень '+lvl;document.getElementById('prof-daily').textContent=profile.dailyStreak;
   document.getElementById('prof-xp').textContent=profile.xp;document.getElementById('prof-level').textContent=lvl;document.getElementById('prof-games').textContent=profile.games;
   document.getElementById('puzzle-solved-count').textContent=profile.puzzlesSolved||0;
+  document.getElementById('puzzle-pool-count').textContent=seenPuzzleFens.size;
   const c=getCoach();document.getElementById('prof-coach').textContent=c?`${c.icon} ${c.name}`:'не выбран';
   const b=document.getElementById('msg-badge');b.textContent=unreadInvites;b.style.display=unreadInvites>0?'inline-block':'none';
   const kind=isFriendly?'Товарищеская':'Рейтинговая';
   document.getElementById('room-banner').textContent=roomId?`Комната: ${roomId} · ${kind}${onlineOpponent?' vs '+onlineOpponent:''}`:`Комната: локальная · ${kind}`;
 }
 
-function setFriendly(val,btn){
-  isFriendly=val;
-  document.querySelectorAll('#match-type-presets .opt-btn').forEach(b=>b.classList.remove('selected'));
-  if(btn)btn.classList.add('selected');
-  updateProfileUI();
-}
+function setFriendly(val,btn){isFriendly=val;document.querySelectorAll('#match-type-presets .opt-btn').forEach(b=>b.classList.remove('selected'));if(btn)btn.classList.add('selected');updateProfileUI();}
 function findFriend(e){e.preventDefault();const q=document.getElementById('play-search-input').value.trim();if(!q)return;foundName=DIRECTORY.find(x=>x.toLowerCase()===q.toLowerCase())||q;document.getElementById('found-user-name').textContent=foundName;document.getElementById('found-user-box').classList.remove('hidden');document.getElementById('found-user-actions').classList.add('hidden');renderFriendTag();}
 function renderFriendTag(){document.getElementById('friend-tag').textContent=profile.friends.includes(foundName)?'В друзьях':'Нажмите';}
 function toggleUserActions(){document.getElementById('found-user-actions').classList.toggle('hidden');}
@@ -488,22 +483,8 @@ function acceptInvite(id){
   initBoardForMatch('b',inv.from,`${isFriendly?'Товарищеская':'Рейтинговая'} · ${inv.timeLabel}`);
   renderInvites();switchMode('play');
 }
-function renderInvites(){
-  const box=document.getElementById('invites-list');box.innerHTML='';
-  invites.filter(x=>x.status==='pending').forEach(inv=>{
-    const d=document.createElement('div');d.className='invite-card';
-    d.innerHTML=`<div>${inv.friendly?'🤝 Товарищеский':'🏆 Рейтинговый'} вызов от <b>${inv.from}</b> (${inv.timeLabel})</div><button class="btn-primary" onclick="acceptInvite('${inv.id}')">Подтвердить и войти</button>`;
-    box.appendChild(d);
-  });
-}
-function renderFriends(){
-  const box=document.getElementById('friends-box');box.innerHTML='';
-  profile.friends.forEach(name=>{
-    const r=document.createElement('div');r.className='friend-row';
-    r.innerHTML=`<span>👤 <b>${name}</b></span><button class="btn-secondary" onclick="foundName='${name}';sendInviteToFound()">Вызов</button>`;
-    box.appendChild(r);
-  });
-}
+function renderInvites(){const box=document.getElementById('invites-list');box.innerHTML='';invites.filter(x=>x.status==='pending').forEach(inv=>{const d=document.createElement('div');d.className='invite-card';d.innerHTML=`<div>${inv.friendly?'🤝 Товарищеский':'🏆 Рейтинговый'} вызов от <b>${inv.from}</b> (${inv.timeLabel})</div><button class="btn-primary" onclick="acceptInvite('${inv.id}')">Подтвердить и войти</button>`;box.appendChild(d);});}
+function renderFriends(){const box=document.getElementById('friends-box');box.innerHTML='';profile.friends.forEach(name=>{const r=document.createElement('div');r.className='friend-row';r.innerHTML=`<span>👤 <b>${name}</b></span><button class="btn-secondary" onclick="foundName='${name}';sendInviteToFound()">Вызов</button>`;box.appendChild(r);});}
 function renderBotsList(){const box=document.getElementById('bot-list');box.innerHTML='';BOTS.forEach(b=>{const c=document.createElement('button');c.className='bot-card'+(b.id===selectedBotId?' selected':'');c.innerHTML=`<b>${b.icon} ${b.name}</b><small>ELO ${b.elo}</small>`;c.onclick=()=>{selectedBotId=b.id;renderBotsList();};box.appendChild(c);});}
 function renderCoachPicker(){const c=getCoach(),g=document.getElementById('coach-select-grid'),l=document.getElementById('coach-locked-box'),list=document.getElementById('coach-list');if(c){g.classList.add('hidden');l.classList.remove('hidden');document.getElementById('coach-locked-name').textContent=`${c.icon} ${c.name}`;}else{g.classList.remove('hidden');l.classList.add('hidden');list.innerHTML='';COACHES.forEach(item=>{const btn=document.createElement('button');btn.className='opt-btn';btn.textContent=`${item.icon} ${item.name}`;btn.onclick=()=>{profile.coachId=item.id;saveProfile();};list.appendChild(btn);});}}
 function changeCoachPermanent(){profile.coachId='';saveProfile();}
@@ -515,6 +496,7 @@ function rcToAlgebraic(r,c){return String.fromCharCode(97+c)+(8-r);}
 function inBounds(r,c){return r>=0&&r<8&&c>=0&&c<8;}
 function enemy(c){return c==='w'?'b':'w';}
 function parseFEN(fen){const p=fen.split(' '),rows=p[0].split('/'),board=Array.from({length:8},()=>Array(8).fill(null));for(let r=0;r<8;r++){let c=0;for(const ch of rows[r]){if(ch>='1'&&ch<='8')c+=parseInt(ch,10);else{board[r][c]=(ch===ch.toUpperCase()?'w':'b')+ch.toUpperCase();c++;}}}return{board,turn:p[1]||'w',castling:p[2]||'-',ep:(p[3]&&p[3]!=='-')?algebraicToRC(p[3]):null,halfmove:parseInt(p[4]||'0',10),fullmove:parseInt(p[5]||'1',10)};}
+function stateToBoardKey(st){return st.board.map(r=>r.map(x=>x||'·').join('')).join('/')+' '+st.turn;}
 function cloneState(st){return{board:st.board.map(r=>r.slice()),turn:st.turn,castling:st.castling,ep:st.ep?{...st.ep}:null,halfmove:st.halfmove,fullmove:st.fullmove};}
 function findKing(b,c){for(let r=0;r<8;r++)for(let col=0;col<8;col++)if(b[r][col]===c+'K')return{r,c:col};return null;}
 function isSquareAttacked(b,r,c,by){
@@ -594,6 +576,58 @@ function pickBotMove(st,diff){
   return best[Math.floor(Math.random()*best.length)];
 }
 
+function generateProceduralPuzzle(){
+  const templates = [
+    { kind:'Мат в 1 ход', prompt:'Ход белых. Поставьте мат королю чёрных.', make:()=>{
+      const kr=Math.floor(Math.random()*3), kc=Math.floor(Math.random()*3)+5;
+      const b=Array.from({length:8},()=>Array(8).fill(null));
+      b[kr][kc]='bK'; b[Math.min(7,kr+1)][kc]='bP'; b[Math.min(7,kr+1)][Math.max(0,kc-1)]='bP';
+      b[7][6]='wK'; b[4][0]='wR'; b[5][1]='wQ';
+      return {board:b,turn:'w',castling:'-',ep:null,halfmove:0,fullmove:1};
+    }},
+    { kind:'Тактический удар', prompt:'Ход белых. Найдите сильнейший ход по оценке Chessy.', make:()=>{
+      const b=Array.from({length:8},()=>Array(8).fill(null));
+      b[0][4]='bK'; b[7][4]='wK';
+      const heavy=['bQ','bR','bB','bN'];
+      const count=3+Math.floor(Math.random()*3);
+      for(let i=0;i<count;i++){const r=1+Math.floor(Math.random()*3),c=Math.floor(Math.random()*8);b[r][c]=heavy[Math.floor(Math.random()*heavy.length)];}
+      b[4+Math.floor(Math.random()*2)][2+Math.floor(Math.random()*4)]='wQ';
+      b[5+Math.floor(Math.random()*2)][1+Math.floor(Math.random()*6)]='wN';
+      b[6][3]='wR';
+      return {board:b,turn:'w',castling:'-',ep:null,halfmove:0,fullmove:1};
+    }},
+    { kind:'Эндшпиль', prompt:'Ход белых. Реализуйте перевес.', make:()=>{
+      const b=Array.from({length:8},()=>Array(8).fill(null));
+      const br=Math.floor(Math.random()*3), bc=2+Math.floor(Math.random()*4);
+      b[br][bc]='bK'; b[6][4]='wK';
+      b[2+Math.floor(Math.random()*3)][1+Math.floor(Math.random()*6)]='wR';
+      b[3+Math.floor(Math.random()*2)][bc]='wP';
+      return {board:b,turn:'w',castling:'-',ep:null,halfmove:0,fullmove:1};
+    }}
+  ];
+
+  for(let attempt=0;attempt<120;attempt++){
+    const tpl=templates[Math.floor(Math.random()*templates.length)];
+    const st=tpl.make();
+    if(isInCheck(st.board,'b')||isInCheck(st.board,'w'))continue;
+    const moves=getLegalMoves(st,'w');
+    if(moves.length<2)continue;
+    const key=stateToBoardKey(st);
+    if(seenPuzzleFens.has(key))continue;
+    const best=pickBotMove(st,'hard');
+    if(!best)continue;
+    const next=applyMove(st,best).state;
+    const isMate=isInCheck(next.board,'b')&&getLegalMoves(next,'b').length===0;
+    const gain=evalBoard(next)-evalBoard(st);
+    if(tpl.kind==='Мат в 1 ход'&&!isMate)continue;
+    if(tpl.kind!=='Мат в 1 ход'&&gain<1.5)continue;
+    seenPuzzleFens.add(key);
+    return {st, best, title:`${tpl.kind} (Chessy)`, prompt:tpl.prompt};
+  }
+  seenPuzzleFens.clear();
+  return generateProceduralPuzzle();
+}
+
 let mode='play',state=parseFEN(START_FEN);
 let history=[{state:cloneState(state),san:null,eval:0,lastMove:null,verdict:'Стартовая позиция',detail:'Стрелка показывает следующий лучший ход.',tone:'',loss:0}];
 let viewIndex=0,selected=null,legalForSelected=[],premove=null,flipped=false;
@@ -607,19 +641,20 @@ function selectColor(c,btn){cfgColor=c;document.querySelectorAll('#color-presets
 function saveExternalEngine(){profile.engineUrl=document.getElementById('external-engine-url').value.trim();document.getElementById('engine-mode-label').textContent=profile.engineUrl?'Внешний UCI':'Chessy JS';saveProfile();renderAnalysisPanel();}
 function toggleBestArrow(){showBestArrow=!showBestArrow;document.getElementById('arrow-toggle-lbl').textContent=showBestArrow?'ВКЛ':'ВЫКЛ';renderBestMoveArrow();}
 
-function loadPuzzle(idx){
-  const p=PUZZLES[idx%PUZZLES.length];
-  state=parseFEN(p.fen);
+function loadNextPuzzle(){
+  puzzleNumber++;
+  const p=generateProceduralPuzzle();
+  state=cloneState(p.st);
+  currentPuzzleBest=p.best;
   history=[{state:cloneState(state),san:null,eval:evalBoard(state),lastMove:null,verdict:p.title,detail:p.prompt,tone:'',loss:0}];
-  viewIndex=0;selected=null;legalForSelected=[];flipped=(state.turn==='b');
-  currentPuzzleBest=pickBotMove(state,'hard');
-  document.getElementById('puzzle-title').textContent=`Задача #${(idx%PUZZLES.length)+1}: ${p.title}`;
+  viewIndex=0;selected=null;legalForSelected=[];flipped=false;
+  document.getElementById('puzzle-title').textContent=`Задача #${puzzleNumber}: ${p.title}`;
   document.getElementById('puzzle-prompt').textContent=p.prompt;
   document.getElementById('puzzle-feedback').textContent='Сделайте ход на доске';
   document.getElementById('puzzle-feedback').className='status-banner';
+  updateProfileUI();
   renderAll();
 }
-function loadNextPuzzle(){puzzleIdx++;loadPuzzle(puzzleIdx);}
 function showPuzzleHint(){
   if(!currentPuzzleBest)return;
   document.getElementById('puzzle-feedback').textContent=`Подсказка Chessy: фигура с ${rcToAlgebraic(currentPuzzleBest.fr,currentPuzzleBest.fc)}`;
@@ -643,7 +678,7 @@ function switchMode(newMode){
   if(newMode==='play')document.getElementById('setup-title').textContent='Играть';
   if(newMode==='bots')document.getElementById('setup-title').textContent='Играть с ботами';
   if(newMode==='coach')document.getElementById('setup-title').textContent='Играть с тренером';
-  if(newMode==='puzzles'){stopTimer();gameActive=false;loadPuzzle(puzzleIdx);return;}
+  if(newMode==='puzzles'){stopTimer();gameActive=false;loadNextPuzzle();return;}
   if(newMode==='messages'){unreadInvites=0;updateProfileUI();renderInvites();renderFriends();renderChat();}
   if(newMode==='analysis'){stopTimer();clearPremove();gameActive=false;renderAnalysisPanel();}
   state=cloneState(history[viewIndex].state);selected=null;legalForSelected=[];renderBoard();
@@ -722,7 +757,7 @@ function executeMove(m,fromRemote=false){
     const fb=document.getElementById('puzzle-feedback');
     if(currentPuzzleBest&&m.fr===currentPuzzleBest.fr&&m.fc===currentPuzzleBest.fc&&m.tr===currentPuzzleBest.tr&&m.tc===currentPuzzleBest.tc){
       profile.puzzlesSolved=(profile.puzzlesSolved||0)+1;profile.xp+=20;saveProfile();
-      fb.textContent='✅ Верно! Задача решена (+20 XP).';fb.className='status-banner brilliant';
+      fb.textContent='✅ Верно! Задача решена (+20 XP). Нажмите «Следующая».';fb.className='status-banner brilliant';
     }else{fb.textContent='🤔 Не лучший ход по оценке Chessy — попробуйте ещё раз.';fb.className='status-banner warn';}
     return;
   }
@@ -825,4 +860,3 @@ loadProfile();renderAll();renderAnalysisPanel();
 </script>
 </body>
 </html>
-

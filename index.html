@@ -84,6 +84,7 @@
   .search-row input { flex: 1; background: #12110f; border: 1px solid #444; color: #fff; padding: 6px 9px; border-radius: 6px; font-size: 13px; }
   .found-user { background: #262421; border: 1px solid #45423e; border-radius: 6px; padding: 7px 9px; color: #fff; font-weight: 700; cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
   .user-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
+  .room-code-box { background: #12110f; border: 1px solid #3c3934; border-radius: 6px; padding: 7px 9px; font-size: 12px; color: #ddd; display: flex; flex-direction: column; gap: 5px; }
   .moves-box { background: #1b1917; border-radius: 6px; padding: 8px; height: 145px; overflow-y: auto; font-size: 13px; display: grid; grid-template-columns: 36px 1fr 1fr; gap: 2px 6px; align-content: start; }
   .move-num { color: #6e6c69; padding: 3px 4px; text-align: right; }
   .move-item { padding: 3px 6px; border-radius: 4px; cursor: pointer; color: #ddd; font-weight: 600; }
@@ -234,7 +235,7 @@
         </div>
 
         <div class="search-box" id="play-friend-search">
-          <div class="label">Поиск друга для товарищеского вызова</div>
+          <div class="label">Онлайн-комната и друг</div>
           <form class="search-row" onsubmit="findFriend(event)">
             <input type="text" id="play-search-input" placeholder="Имя друга (например, ChessLeo)">
             <button class="btn-secondary" type="submit">Найти</button>
@@ -244,9 +245,19 @@
               <span>👤 <span id="found-user-name"></span></span>
               <span style="font-size:11px;color:#81b64c;" id="friend-tag"></span>
             </div>
-            <div class="user-actions hidden" id="found-user-actions">
-              <button class="btn-secondary" onclick="addFoundFriend()">Добавить в друзья</button>
-              <button class="btn-primary" style="padding:7px;font-size:12px;" onclick="sendInviteToFound()">Отправить вызов</button>
+            <div class="user-actions" id="found-user-actions">
+              <button class="btn-secondary" type="button" id="btn-add-friend" onclick="addFoundFriend()">Добавить в друзья</button>
+              <button class="btn-primary" type="button" style="padding:7px;font-size:12px;" id="btn-send-invite" onclick="sendInviteToFound()">Отправить вызов</button>
+            </div>
+          </div>
+          <div class="room-code-box">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+              <span id="invite-feedback" style="color:#81b64c;font-weight:700;">Выберите друга или зайдите по коду комнаты</span>
+            </div>
+            <div class="search-row">
+              <input type="text" id="join-room-input" placeholder="Код комнаты (напр. room_abc)">
+              <button class="btn-secondary" type="button" onclick="joinRoomByCode()">Войти</button>
+              <button class="btn-secondary" type="button" onclick="copyRoomInvite()">Копировать</button>
             </div>
           </div>
         </div>
@@ -388,7 +399,8 @@
 </div>
 
 <script>
-const STORAGE_KEY = 'alenchess_save_v12';
+const STORAGE_KEY = 'alenchess_save_v13';
+const BUS_KEY = 'alenchess_bus_v13';
 const DIRECTORY = ['ChessLeo', 'Anna_GM', 'TacticFox', 'BlitzKing', 'AlenPro'];
 const BOTS = [
   { id:'leo', name:'Лео', icon:'🦁', elo:600, diff:'easy' },
@@ -410,28 +422,42 @@ const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
 let profile = { username:'', passwordHash:'', xp:0, games:0, puzzlesSolved:0, dailyStreak:0, lastActiveDate:'', coachId:'', friends:['ChessLeo'], engineUrl:'' };
 let invites = [];
-let messages = [{ from:'Система', text:'Найдите друга на экране «Играть», выберите товарищеский вызов и подтвердите его в «Сообщениях».', me:false }];
+let messages = [{ from:'Система', text:'Найдите друга, нажмите «Добавить в друзья» или «Отправить вызов». Для игры между двумя вкладками используйте один и тот же код комнаты.', me:false }];
 let unreadInvites = 0, selectedBotId = 'leo', foundName = '', showBestArrow = true, isFriendly = true;
 let roomId = null, onlineOpponent = null, puzzleNumber = 0, currentPuzzleBest = null;
 const seenPuzzleFens = new Set();
 
-const ch = ('BroadcastChannel' in window) ? new BroadcastChannel('alenchess_v12_rooms') : null;
-if (ch) ch.onmessage = (ev) => {
-  const d = ev.data || {};
+const ch = ('BroadcastChannel' in window) ? new BroadcastChannel('alenchess_v13_rooms') : null;
+function emitBus(payload){
+  const envelope = { id: Date.now() + '_' + Math.random().toString(36).slice(2,7), data: payload };
+  if (ch) ch.postMessage(payload);
+  try { localStorage.setItem(BUS_KEY, JSON.stringify(envelope)); } catch(e) {}
+}
+function handleBusData(d){
+  if (!d) return;
   const me = (profile.username || '').toLowerCase();
-  if (d.type === 'invite' && d.invite.to.toLowerCase() === me) {
+  if (d.type === 'invite' && (!d.invite.to || d.invite.to.toLowerCase() === me || d.invite.from.toLowerCase() !== me)) {
+    if (invites.some(x => x.id === d.invite.id)) return;
     invites.unshift(d.invite); unreadInvites++;
     messages.push({ from:d.invite.from, text:`${d.invite.friendly?'Товарищеский вызов':'Рейтинговый вызов'} в комнату ${d.invite.id} (${d.invite.timeLabel})`, me:false });
     updateProfileUI(); renderInvites(); renderChat();
   }
-  if (d.type === 'accept' && d.to.toLowerCase() === me) {
-    roomId = d.roomId; onlineOpponent = d.from; isFriendly = d.friendly;
-    initBoardForMatch('w', d.from, `${d.friendly?'Товарищеская':'Рейтинговая'} · ${d.timeLabel}`);
+  if (d.type === 'accept' && d.roomId === roomId && d.from.toLowerCase() !== me) {
+    onlineOpponent = d.from; isFriendly = !!d.friendly;
+    if (!gameActive) initBoardForMatch('w', d.from, `${d.friendly?'Товарищеская':'Рейтинговая'} · ${d.timeLabel}`);
     messages.push({ from:'Система', text:`${d.from} подтвердил вызов. Вы в комнате ${roomId}.`, me:false });
     renderChat(); switchMode('play');
   }
-  if (d.type === 'move' && d.roomId === roomId) applyRemoteMove(d.move);
-};
+  if (d.type === 'move' && d.roomId === roomId && d.sender !== (profile.username || 'Игрок')) {
+    applyRemoteMove(d.move);
+  }
+}
+if (ch) ch.onmessage = (ev) => handleBusData(ev.data);
+window.addEventListener('storage', (ev) => {
+  if (ev.key === BUS_KEY && ev.newValue) {
+    try { handleBusData(JSON.parse(ev.newValue).data); } catch(e) {}
+  }
+});
 
 function simpleHash(s){let h=0;for(let i=0;i<s.length;i++)h=((h<<5)-h)+s.charCodeAt(i)|0;return String(h);}
 function getCoach(){return COACHES.find(c=>c.id===profile.coachId)||null;}
@@ -442,9 +468,14 @@ function loadProfile(){
   if(!profile.username)document.getElementById('modal-auth').classList.add('open');
   document.getElementById('external-engine-url').value=profile.engineUrl||'';
   document.getElementById('engine-mode-label').textContent=profile.engineUrl?'Внешний UCI':'Chessy JS';
+  const urlRoom = new URLSearchParams(location.search).get('room');
+  if (urlRoom) {
+    document.getElementById('join-room-input').value = urlRoom;
+    roomId = urlRoom;
+  }
   updateProfileUI();renderBotsList();renderCoachPicker();renderFriends();renderInvites();renderChat();
 }
-function saveProfile(){try{localStorage.setItem(STORAGE_KEY,JSON.stringify(profile));}catch(e){}updateProfileUI();renderCoachPicker();renderFriends();}
+function saveProfile(){try{localStorage.setItem(STORAGE_KEY,JSON.stringify(profile));}catch(e){}updateProfileUI();renderCoachPicker();renderFriends();renderFriendTag();}
 function submitAuth(){const u=document.getElementById('auth-username').value.trim(),p=document.getElementById('auth-password').value.trim();if(!u||!p)return;profile.username=u;profile.passwordHash=simpleHash(p);touchDailyStreak();saveProfile();document.getElementById('modal-auth').classList.remove('open');}
 function logoutAuth(){profile.username='';profile.passwordHash='';saveProfile();closeModal('modal-profile');document.getElementById('modal-auth').classList.add('open');}
 function touchDailyStreak(){const t=new Date().toISOString().slice(0,10);if(profile.lastActiveDate===t)return;const y=new Date(Date.now()-86400000).toISOString().slice(0,10);profile.dailyStreak=(profile.lastActiveDate===y)?profile.dailyStreak+1:1;profile.lastActiveDate=t;saveProfile();}
@@ -463,28 +494,90 @@ function updateProfileUI(){
 }
 
 function setFriendly(val,btn){isFriendly=val;document.querySelectorAll('#match-type-presets .opt-btn').forEach(b=>b.classList.remove('selected'));if(btn)btn.classList.add('selected');updateProfileUI();}
-function findFriend(e){e.preventDefault();const q=document.getElementById('play-search-input').value.trim();if(!q)return;foundName=DIRECTORY.find(x=>x.toLowerCase()===q.toLowerCase())||q;document.getElementById('found-user-name').textContent=foundName;document.getElementById('found-user-box').classList.remove('hidden');document.getElementById('found-user-actions').classList.add('hidden');renderFriendTag();}
-function renderFriendTag(){document.getElementById('friend-tag').textContent=profile.friends.includes(foundName)?'В друзьях':'Нажмите';}
-function toggleUserActions(){document.getElementById('found-user-actions').classList.toggle('hidden');}
-function addFoundFriend(){if(foundName&&!profile.friends.includes(foundName)){profile.friends.push(foundName);saveProfile();}}
-function sendInviteToFound(){
+function findFriend(e){
+  e.preventDefault();
+  const q=document.getElementById('play-search-input').value.trim();
+  if(!q)return;
+  foundName=DIRECTORY.find(x=>x.toLowerCase()===q.toLowerCase())||q;
+  document.getElementById('found-user-name').textContent=foundName;
+  document.getElementById('found-user-box').classList.remove('hidden');
+  document.getElementById('found-user-actions').classList.remove('hidden');
+  renderFriendTag();
+  document.getElementById('invite-feedback').textContent=`Найден ${foundName}. Можно добавить в друзья или отправить вызов.`;
+}
+function renderFriendTag(){
   if(!foundName)return;
-  const tl=getTimeCategory(cfgMin,cfgInc),id='room_'+Date.now().toString(36);
-  roomId=id;onlineOpponent=foundName;
-  const inv={id,from:profile.username||'Игрок',to:foundName,timeLabel:tl,friendly:isFriendly,status:'pending'};
-  if(ch)ch.postMessage({type:'invite',invite:inv});
-  messages.push({from:'Вы',text:`${isFriendly?'Товарищеский вызов':'Вызов'} отправлен ${foundName} (${tl}, комната ${id}).`,me:true});
-  updateProfileUI();renderChat();
+  const isFr=profile.friends.includes(foundName);
+  document.getElementById('friend-tag').textContent=isFr?'В друзьях':'Не в друзьях';
+  const btn=document.getElementById('btn-add-friend');
+  if(btn)btn.textContent=isFr?'✓ В друзьях':'Добавить в друзья';
+}
+function toggleUserActions(){document.getElementById('found-user-actions').classList.toggle('hidden');}
+function addFoundFriend(){
+  if(!foundName)return;
+  if(!profile.friends.includes(foundName)){
+    profile.friends.push(foundName);
+    saveProfile();
+    document.getElementById('invite-feedback').textContent=`${foundName} добавлен в друзья.`;
+  } else {
+    document.getElementById('invite-feedback').textContent=`${foundName} уже в друзьях.`;
+  }
+}
+function sendInviteToFound(targetName){
+  const target=(targetName||foundName||document.getElementById('play-search-input').value.trim());
+  if(!target){document.getElementById('invite-feedback').textContent='Сначала введите или выберите имя друга.';return;}
+  foundName=target;
+  const tl=getTimeCategory(cfgMin,cfgInc);
+  const id=document.getElementById('join-room-input').value.trim() || ('room_'+Date.now().toString(36));
+  roomId=id; onlineOpponent=target;
+  document.getElementById('join-room-input').value=id;
+  const inv={id,from:profile.username||'Игрок',to:target,timeLabel:tl,friendly:isFriendly,status:'pending'};
+  emitBus({type:'invite',invite:inv});
+  messages.push({from:'Вы',text:`${isFriendly?'Товарищеский вызов':'Вызов'} отправлен ${target} (${tl}, комната ${id}).`,me:true});
+  document.getElementById('invite-feedback').textContent=`Вызов отправлен! Код комнаты: ${id}`;
+  updateProfileUI();renderChat();renderInvites();
+}
+function joinRoomByCode(){
+  const code=document.getElementById('join-room-input').value.trim();
+  if(!code){document.getElementById('invite-feedback').textContent='Введите код комнаты.';return;}
+  roomId=code;
+  onlineOpponent=foundName||'Соперник';
+  const tl=getTimeCategory(cfgMin,cfgInc);
+  emitBus({type:'accept',roomId:code,from:profile.username||'Игрок',to:onlineOpponent,timeLabel:tl,friendly:isFriendly});
+  initBoardForMatch('b',onlineOpponent,`${isFriendly?'Товарищеская':'Рейтинговая'} · ${tl}`);
+}
+function copyRoomInvite(){
+  const code=roomId||document.getElementById('join-room-input').value.trim()||('room_'+Date.now().toString(36));
+  roomId=code; document.getElementById('join-room-input').value=code;
+  const link=`${location.origin}${location.pathname}?room=${encodeURIComponent(code)}`;
+  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(link).catch(()=>{});
+  document.getElementById('invite-feedback').textContent=`Скопировано: ${code}`;
+  updateProfileUI();
 }
 function acceptInvite(id){
   const inv=invites.find(x=>x.id===id);if(!inv)return;
   inv.status='accepted';roomId=inv.id;onlineOpponent=inv.from;isFriendly=!!inv.friendly;
-  if(ch)ch.postMessage({type:'accept',roomId:inv.id,from:profile.username||'Игрок',to:inv.from,timeLabel:inv.timeLabel,friendly:isFriendly});
+  document.getElementById('join-room-input').value=inv.id;
+  emitBus({type:'accept',roomId:inv.id,from:profile.username||'Игрок',to:inv.from,timeLabel:inv.timeLabel,friendly:isFriendly});
   initBoardForMatch('b',inv.from,`${isFriendly?'Товарищеская':'Рейтинговая'} · ${inv.timeLabel}`);
   renderInvites();switchMode('play');
 }
-function renderInvites(){const box=document.getElementById('invites-list');box.innerHTML='';invites.filter(x=>x.status==='pending').forEach(inv=>{const d=document.createElement('div');d.className='invite-card';d.innerHTML=`<div>${inv.friendly?'🤝 Товарищеский':'🏆 Рейтинговый'} вызов от <b>${inv.from}</b> (${inv.timeLabel})</div><button class="btn-primary" onclick="acceptInvite('${inv.id}')">Подтвердить и войти</button>`;box.appendChild(d);});}
-function renderFriends(){const box=document.getElementById('friends-box');box.innerHTML='';profile.friends.forEach(name=>{const r=document.createElement('div');r.className='friend-row';r.innerHTML=`<span>👤 <b>${name}</b></span><button class="btn-secondary" onclick="foundName='${name}';sendInviteToFound()">Вызов</button>`;box.appendChild(r);});}
+function renderInvites(){
+  const box=document.getElementById('invites-list');box.innerHTML='';
+  invites.filter(x=>x.status==='pending').forEach(inv=>{
+    const d=document.createElement('div');d.className='invite-card';
+    d.innerHTML=`<div>${inv.friendly?'🤝 Товарищеский':'🏆 Рейтинговый'} вызов от <b>${inv.from}</b> (${inv.timeLabel}, комн. <b>${inv.id}</b>)</div><button class="btn-primary" onclick="acceptInvite('${inv.id}')">Подтвердить и войти</button>`;
+    box.appendChild(d);
+  });
+}
+function renderFriends(){
+  const box=document.getElementById('friends-box');box.innerHTML='';
+  profile.friends.forEach(name=>{
+    const r=document.createElement('div');r.className='friend-row';
+    const btn=document.createElement('button');btn.className='btn-secondary';btn.textContent='Вызов';btn.onclick=()=>sendInviteToFound(name);
+    r.innerHTML=`<span>👤 <b>${name}</b></span>`;r.appendChild(btn);box.appendChild(r);
+  });
+}
 function renderBotsList(){const box=document.getElementById('bot-list');box.innerHTML='';BOTS.forEach(b=>{const c=document.createElement('button');c.className='bot-card'+(b.id===selectedBotId?' selected':'');c.innerHTML=`<b>${b.icon} ${b.name}</b><small>ELO ${b.elo}</small>`;c.onclick=()=>{selectedBotId=b.id;renderBotsList();};box.appendChild(c);});}
 function renderCoachPicker(){const c=getCoach(),g=document.getElementById('coach-select-grid'),l=document.getElementById('coach-locked-box'),list=document.getElementById('coach-list');if(c){g.classList.add('hidden');l.classList.remove('hidden');document.getElementById('coach-locked-name').textContent=`${c.icon} ${c.name}`;}else{g.classList.remove('hidden');l.classList.add('hidden');list.innerHTML='';COACHES.forEach(item=>{const btn=document.createElement('button');btn.className='opt-btn';btn.textContent=`${item.icon} ${item.name}`;btn.onclick=()=>{profile.coachId=item.id;saveProfile();};list.appendChild(btn);});}}
 function changeCoachPermanent(){profile.coachId='';saveProfile();}
@@ -694,8 +787,9 @@ function initBoardForMatch(color, oppName, subLabel){
   document.getElementById('btn-resign').disabled=false;
   document.getElementById('top-name').textContent=oppName;
   document.getElementById('top-sub').textContent=subLabel;
+  setGameStatus(color==='w'?'Ваш ход (белые)':'Ход соперника (белые)');
   touchDailyStreak();updateClocks();renderAll();startTimer();
-  if(!roomId && state.turn!==playerColor)scheduleBotMove();
+  if(!roomId && mode!=='play' && state.turn!==playerColor)scheduleBotMove();
 }
 function startGame(){
   if(mode==='coach'&&!getCoach()){setGameStatus('Сначала выберите тренера навсегда!','warn');return;}
@@ -706,7 +800,7 @@ function startGame(){
   let opp='Соперник',avatar='⚔️',sub=`${kind} · ${tc}`;
   if(mode==='coach'){const c=getCoach();opp=c.name;avatar=c.icon;sub=`${kind} · ${sn[cfgCoachStrength]} · ${tc}`;}
   else if(mode==='bots'){const b=getBot();opp=b.name;avatar=b.icon;sub=`${kind} · ELO ${b.elo} · ${tc}`;}
-  else if(roomId&&onlineOpponent){opp=onlineOpponent;avatar='👤';}
+  else if(roomId&&onlineOpponent){opp=onlineOpponent;avatar='👤';sub=`Комната ${roomId} · ${kind} · ${tc}`;}
   document.getElementById('top-avatar').textContent=avatar;
   initBoardForMatch(color,opp,sub);
 }
@@ -741,11 +835,14 @@ function evaluateMoveVerdict(prevSt,nextSt,m,prevEval,nextEval,moved,san){
   else if(loss<=.15){label='✅ Лучший ход';tagClass='tag-best';}
   return{label,tone,tagClass,loss,detail:`Ход ${san} · Оценка: ${nextEval>=0?'+':''}${nextEval.toFixed(1)}`};
 }
-function applyRemoteMove(m){const match=getLegalMoves(state,state.turn).find(x=>x.fr===m.fr&&x.fc===m.fc&&x.tr===m.tr&&x.tc===m.tc&&(x.promo||null)===(m.promo||null));if(match)executeMove(match,true);}
+function applyRemoteMove(m){
+  const match=getLegalMoves(state,state.turn).find(x=>x.fr===m.fr&&x.fc===m.fc&&x.tr===m.tr&&x.tc===m.tc&&(x.promo||null)===(m.promo||null));
+  if(match){executeMove(match,true);if(gameActive&&state.turn===playerColor)tryExecutePremove();}
+}
 function executeMove(m,fromRemote=false){
   const prevSt=cloneState(state),prevEval=history[viewIndex].eval,san=moveToSAN(state,m),moved=state.turn;
   state=applyMove(state,m).state;
-  if(roomId&&!fromRemote&&ch)ch.postMessage({type:'move',roomId,move:m});
+  if(roomId&&!fromRemote)emitBus({type:'move',roomId,sender:profile.username||'Игрок',move:m});
   if(cfgMin>0&&cfgInc>0&&gameActive){if(moved==='w')timeW+=cfgInc;else timeB+=cfgInc;}
   const ev=evalBoard(state),v=evaluateMoveVerdict(prevSt,state,m,prevEval,ev,moved,san);
   const displaySAN=v.tone==='brilliant'?san+'!!':(v.tone==='great'?san+'!':san);
@@ -764,9 +861,10 @@ function executeMove(m,fromRemote=false){
   if(mode==='analysis'){setGameStatus(`Анализ: ${displaySAN} — ${v.label}`,v.tone);return;}
   const legal=getLegalMoves(state,state.turn);
   if(!legal.length){endGame(isInCheck(state.board,state.turn)?'Мат!':'Пат!','warn');return;}
-  if(!roomId&&gameActive&&state.turn!==playerColor)scheduleBotMove();
+  if(roomId){setGameStatus(state.turn===playerColor?'Ваш ход':'Ход соперника');return;}
+  if(mode!=='play'&&gameActive&&state.turn!==playerColor)scheduleBotMove();
 }
-function scheduleBotMove(){setTimeout(()=>{if(!gameActive||mode==='analysis'||mode==='messages'||mode==='puzzles'||roomId)return;const s=mode==='coach'?cfgCoachStrength:getBot().diff;const bm=pickBotMove(state,s);if(bm){executeMove(bm);if(gameActive&&state.turn===playerColor)tryExecutePremove();}},340);}
+function scheduleBotMove(){setTimeout(()=>{if(!gameActive||mode==='analysis'||mode==='messages'||mode==='puzzles'||mode==='play'||roomId)return;const s=mode==='coach'?cfgCoachStrength:getBot().diff;const bm=pickBotMove(state,s);if(bm){executeMove(bm);if(gameActive&&state.turn===playerColor)tryExecutePremove();}},340);}
 
 function checkMoveSAN(e){
   e.preventDefault();
